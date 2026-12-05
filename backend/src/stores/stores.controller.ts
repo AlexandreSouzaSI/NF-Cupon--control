@@ -169,6 +169,13 @@ export class StoresController {
         return this.storesService.testCertificateConnection(id, req.user);
     }
 
+    // Volta a busca de NFS-e dessa loja pro NSU 0 (recupera notas puladas).
+    @Post(':id/certificate/rebuscar-nfse')
+    @Roles(UserRole.ADMINISTRATIVO, UserRole.PROPRIETARIO, UserRole.GERENTE)
+    async rebuscarNfseDoInicio(@Param('id') id: string, @Req() req: any) {
+        return this.storesService.rebuscarNfseDoInicio(id, req.user);
+    }
+
     // Temporário: ajuda a descobrir o endereço certo da API da Sefaz.
     @Post(':id/certificate/diagnostics')
     @Roles(UserRole.ADMINISTRATIVO, UserRole.PROPRIETARIO, UserRole.GERENTE)

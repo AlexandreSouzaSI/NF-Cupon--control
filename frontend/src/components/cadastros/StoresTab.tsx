@@ -14,6 +14,7 @@ import {
     Loader2,
     Pencil,
     Plug,
+    RotateCcw,
     ShieldCheck,
     Store as StoreIcon,
     Trash2,
@@ -152,6 +153,7 @@ export function StoresTab() {
     const [certFile, setCertFile] = useState<File | null>(null);
     const [certPassword, setCertPassword] = useState('');
     const [certSaving, setCertSaving] = useState(false);
+    const [rebuscandoStoreId, setRebuscandoStoreId] = useState<string | null>(null);
     const [testingCertStoreId, setTestingCertStoreId] = useState<
         string | null
     >(null);
@@ -309,6 +311,26 @@ export function StoresTab() {
             );
         } finally {
             setCertSaving(false);
+        }
+    }
+
+    async function handleRebuscarNfse(store: Store) {
+        const ok = confirm(
+            `Rebuscar todas as NFS-e da loja "${store.name}" desde o começo?\n\n` +
+                'A busca automática vai baixar de novo tudo que a Sefaz/ADN tem pro CNPJ dessa loja. ' +
+                'Notas que já estão no sistema não duplicam, e o que já foi conciliado, aceito ou recusado continua igual.',
+        );
+        if (!ok) return;
+
+        try {
+            setRebuscandoStoreId(store.id);
+            const response = await api.post(`/stores/${store.id}/certificate/rebuscar-nfse`);
+            toast.success(response.data?.message ?? 'Busca reiniciada.');
+        } catch (error: any) {
+            const message = error?.response?.data?.message || 'Não foi possível reiniciar a busca.';
+            toast.error(Array.isArray(message) ? message.join(', ') : message);
+        } finally {
+            setRebuscandoStoreId(null);
         }
     }
 
@@ -1274,6 +1296,20 @@ export function StoresTab() {
                                                             store.id
                                                             ? 'Testando... (pode levar até 15s)'
                                                             : 'Testar conexão'}
+                                                    </button>
+
+                                                    <button
+                                                        disabled={rebuscandoStoreId === store.id}
+                                                        onClick={() => handleRebuscarNfse(store)}
+                                                        title="Volta a busca de NFS-e pro começo e baixa tudo de novo (recupera notas que ficaram de fora)"
+                                                        className="inline-flex items-center gap-2 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-1.5 text-xs font-medium text-orange-500 hover:bg-orange-500/20 disabled:cursor-wait"
+                                                    >
+                                                        {rebuscandoStoreId === store.id ? (
+                                                            <Loader2 size={14} className="animate-spin" />
+                                                        ) : (
+                                                            <RotateCcw size={14} />
+                                                        )}
+                                                        Rebuscar NFS-e do início
                                                     </button>
 
                                                     <button

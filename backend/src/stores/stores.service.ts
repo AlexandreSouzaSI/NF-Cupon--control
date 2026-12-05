@@ -537,6 +537,59 @@ export class StoresService {
         return { success: true };
     }
 
+    // Volta a busca de NFS-e dessa loja pro começo (NSU 0): a próxima busca
+    // (automática a cada 10 min, ou o botão "Buscar") baixa de novo tudo que
+    // o ADN tem pro CNPJ da loja. Serve pra recuperar notas puladas e pra
+    // loja que passou a consultar o próprio CNPJ (cnpjConsulta). Não duplica:
+    // a nota é gravada por loja + chave de acesso, e o que já foi conciliado,
+    // aceito ou recusado continua como está.
+    async rebuscarNfseDoInicio(storeId: string, user: any) {
+        await this.ensureStoreExists(storeId);
+        await this.ensureManagedStoreAccess(storeId, user);
+
+        const certificate = await this.prisma.storeCertificate.findUnique({
+            where: { storeId },
+            select: { lastNsu: true, nfseBlockedUntil: true },
+        });
+
+        if (!certificate) {
+            throw new BadRequestException('Essa loja não tem certificado digital cadastrado.');
+        }
+
+        await this.prisma.storeCertificate.update({
+            where: { storeId },
+            data: { lastNsu: 0 },
+        });
+
+        // Não tira a espera pedida pelo ADN (insistir antes reinicia o
+        // bloqueio): só avisa quando a busca vai rodar.
+        const bloqueadoAte = certificate.nfseBlockedUntil && certificate.nfseBlockedUntil > new Date()
+            ? certificate.nfseBlockedUntil
+            : null;
+        const quando = bloqueadoAte
+            ? `a partir das ${bloqueadoAte.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}`
+            : 'nos próximos 10 minutos';
+
+        try {
+            await this.prisma.sefazSyncLog.create({
+                data: {
+                    storeId,
+                    source: 'NFSE_SERVICO',
+                    success: true,
+                    message: `Busca de NFS-e reiniciada do começo (NSU anterior: ${certificate.lastNsu}). Tudo será baixado de novo ${quando}.`,
+                    fetchedTotal: 0,
+                },
+            });
+        } catch {
+            // o log é só auxiliar
+        }
+
+        return {
+            ok: true,
+            message: `Pronto. A busca de NFS-e volta do começo e baixa tudo de novo ${quando} (sem duplicar o que já existe).`,
+        };
+    }
+
     async testCertificateConnection(storeId: string, user: any) {
         await this.ensureStoreExists(storeId);
         await this.ensureManagedStoreAccess(storeId, user);
