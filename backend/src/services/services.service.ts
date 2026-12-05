@@ -565,6 +565,13 @@ export class ServicesService {
             authTag: certificate.passwordAuthTag,
         });
 
+        // CNPJ da loja: com ele o ADN entrega só as notas DESSA loja, mesmo
+        // quando o certificado é da matriz/outra filial (mesmo CNPJ base).
+        const loja = await this.prisma.store.findUnique({ where: { id: storeId }, select: { cnpj: true } });
+        const cnpjConsulta = (loja?.cnpj ?? '').replace(/\D/g, '');
+
+        // lastNsu guarda o PRÓXIMO NSU a receber (último recebido + 1). Como
+        // o NSU da API é exclusivo ("depois deste"), pede-se lastNsu - 1.
         let cursor = certificate.lastNsu;
         let fetchedTotal = 0;
         let nfseCount = 0;
@@ -573,7 +580,9 @@ export class ServicesService {
             let response: Awaited<ReturnType<typeof fetchDistribution>>;
 
             try {
-                response = await fetchDistribution(cert, cursor);
+                response = await fetchDistribution(cert, cursor > 0n ? cursor - 1n : 0n, 'PRODUCAO', {
+                    cnpjConsulta: cnpjConsulta.length === 14 ? cnpjConsulta : null,
+                });
             } catch (error: any) {
                 // Rejeição do ADN (inclui possível bloqueio por excesso de
                 // consultas) — guarda o cursor já avançado e o cooldown

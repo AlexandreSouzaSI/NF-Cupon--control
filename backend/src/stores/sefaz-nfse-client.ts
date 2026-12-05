@@ -198,15 +198,21 @@ export type LoteDistribuicaoNSUResponse = {
 // Busca um "lote" de documentos a partir de um NSU. success=false com body
 // vazio (404 sem StatusProcessamento) normalmente indica caminho errado;
 // aqui já assumimos o caminho correto (/contribuintes/DFe/{NSU}).
+// IMPORTANTE (swagger atual do ADN): o NSU do caminho é EXCLUSIVO — a API
+// devolve os documentos DEPOIS dele. E `cnpjConsulta` (14 dígitos) consulta
+// um CNPJ específico com o mesmo CNPJ base do certificado (matriz/filiais),
+// sem procuração — sem ele, vêm só os documentos do CNPJ do certificado.
 export async function fetchDistribution(
     cert: LoadedCertificate,
     nsu: number | bigint,
     ambiente: Ambiente = 'PRODUCAO',
+    opcoes: { cnpjConsulta?: string | null } = {},
 ): Promise<LoteDistribuicaoNSUResponse> {
-    const response = await mtlsGet(
-        `${baseUrlFor(ambiente)}/contribuintes/DFe/${nsu}?lote=true`,
-        cert,
-    );
+    const cnpj = (opcoes.cnpjConsulta ?? '').replace(/\D/g, '');
+    const query = new URLSearchParams({ lote: 'true' });
+    if (cnpj.length === 14) query.set('cnpjConsulta', cnpj);
+    const url = `${baseUrlFor(ambiente)}/contribuintes/DFe/${nsu}?${query.toString()}`;
+    const response = await mtlsGet(url, cert);
 
     let parsed: LoteDistribuicaoNSUResponse | undefined;
 
@@ -214,6 +220,15 @@ export async function fetchDistribution(
         parsed = JSON.parse(response.body);
     } catch {
         // segue undefined, tratado abaixo
+    }
+
+    // E2220/E2230 (HTTP 404) = nada novo a partir desse NSU — não é erro.
+    if (
+        parsed &&
+        parsed.StatusProcessamento !== 'DOCUMENTOS_LOCALIZADOS' &&
+        (parsed.Erros || []).some((e) => e.Codigo === 'E2220' || e.Codigo === 'E2230')
+    ) {
+        return { ...parsed, StatusProcessamento: 'NENHUM_DOCUMENTO_LOCALIZADO', LoteDFe: [] };
     }
 
     if (!parsed || !parsed.StatusProcessamento) {
@@ -226,13 +241,30 @@ export async function fetchDistribution(
     }
 
     if (parsed.StatusProcessamento === 'REJEICAO') {
-        const motivos = (parsed.Erros || [])
-            .map((erro) => erro.Descricao)
+        // Mostra código + descrição + complemento de cada erro (antes só a
+        // descrição — quando o ADN mandava só o código, a mensagem ficava
+        // vazia: "Sefaz rejeitou a consulta.").
+        const formatar = (m: MensagemProcessamento) =>
+            [m.Codigo, m.Descricao, m.Complemento].filter(Boolean).join(' - ');
+        const motivos = [...(parsed.Erros || []), ...(parsed.Alertas || [])]
+            .map(formatar)
             .filter(Boolean)
             .join('; ');
 
+        // Guarda a resposta crua da última rejeição (só a resposta da
+        // Sefaz — não tem senha nem certificado) pra conferir no servidor.
+        try {
+            writeFileSync(
+                join(diagnosticsPath, 'nfse-ultima-rejeicao.json'),
+                JSON.stringify({ quando: new Date().toISOString(), nsu: String(nsu), cnpjConsulta: cnpj || null, url: url.replace(/^https:\/\/[^/]+/, ''), httpStatus: response.status, headers: response.headers, corpo: truncate(response.body, 4000), resposta: parsed }, null, 2),
+                'utf-8',
+            );
+        } catch {
+            // diagnóstico é opcional
+        }
+
         throw new Error(
-            `Sefaz rejeitou a consulta${motivos ? `: ${motivos}` : '.'}`,
+            `Sefaz rejeitou a consulta (NSU ${nsu}, HTTP ${response.status})${motivos ? `: ${motivos}` : ` — sem motivo na resposta: ${truncate(response.body, 300)}`}`,
         );
     }
 
